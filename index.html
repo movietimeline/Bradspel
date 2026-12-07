@@ -4,129 +4,67 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<!-- Tillåter bara den här sidan, sin egen clips.json och YouTubes cookiefria inbäddning -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src https://www.youtube-nocookie.com">
 <title>&nbsp;</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #999;
     font-family: system-ui, sans-serif; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
-  #wrap { position: relative; overflow: hidden; width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; background: #000; }
-  /* Iframen är högre än videon; YouTubes titel ligger i de svarta kanterna som beskärs av overflow */
-  #wrap iframe, #player { position: absolute; left: 0; top: -25%; width: 100%; height: 150%; border: 0; }
-  /* Svart lock: döljer YouTubes titel före start och efter slut */
-  #cover { position: absolute; inset: 0; background: #000; display: none;
-    align-items: center; justify-content: center; z-index: 2; }
-  #play { display: none; width: 76px; height: 76px; border-radius: 50%; border: 2px solid #777;
-    background: none; cursor: pointer; }
-  #play::before { content: ""; display: block; margin: 0 0 0 30px; border-style: solid;
-    border-width: 14px 0 14px 22px; border-color: transparent transparent transparent #bbb; }
-  #play:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
-  #msg { display: none; padding: 1rem; text-align: center; font-size: 1.1rem; }
+  #wrap { position: relative; overflow: hidden; width: min(100vw, calc(100vh * 16 / 9));
+    aspect-ratio: 16 / 9; background: #000; }
+  /* Iframen är högre än videon; YouTubes titel ligger i de svarta kanterna som beskärs bort */
+  #wrap iframe { position: absolute; left: 0; top: -25%; width: 100%; height: 150%; border: 0; }
+  #msg { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    padding: 1rem; text-align: center; font-size: 1.1rem; background: #000; }
 </style>
 </head>
 <body>
-<div id="wrap">
-  <div id="player"></div>
-  <div id="cover">
-    <button id="play" aria-label="Spela"></button>
-    <div id="msg" role="alert"></div>
-  </div>
-</div>
+<div id="wrap"><div id="msg" role="alert"></div></div>
 
 <script>
 (function () {
-  var cover = document.getElementById('cover');
-  var playBtn = document.getElementById('play');
+  var MUTE = false; // true = ljudlös start (webbläsare tillåter autoplay oftare då)
+  var wrap = document.getElementById('wrap');
   var msg = document.getElementById('msg');
-  var clip = null, player = null, timer = null;
 
-  function fail(text) {
-    playBtn.style.display = 'none';
-    msg.textContent = text;
-    msg.style.display = 'block';
-    cover.style.display = 'flex';
-    if (timer) clearInterval(timer);
-  }
+  function fail(text) { msg.textContent = text; msg.style.display = 'flex'; }
 
   // ID från /M7K2P, ?id=M7K2P eller #M7K2P
-  function getId() {
-    var q = new URLSearchParams(location.search).get('id');
-    var path = location.pathname.split('/').filter(Boolean).pop() || '';
-    if (/\.html?$/i.test(path)) path = '';
-    return decodeURIComponent(q || path || location.hash.slice(1)).trim().toUpperCase();
-  }
-
-  var id = getId();
+  var q = new URLSearchParams(location.search).get('id');
+  var path = location.pathname.split('/').filter(Boolean).pop() || '';
+  if (/\.html?$/i.test(path)) path = '';
+  var id = decodeURIComponent(q || path || location.hash.slice(1)).trim().toUpperCase();
   if (!id) { fail('Ingen sida angiven.'); return; }
 
   fetch('clips.json', { cache: 'no-cache' })
     .then(function (r) { if (!r.ok) throw 0; return r.json(); })
     .then(function (list) {
+      var clip = null;
       for (var i = 0; i < list.length; i++) {
         if (String(list[i].id).toUpperCase() === id) { clip = list[i]; break; }
       }
-      if (!clip) { fail('Sidan hittades inte.'); return; }
-      var s = document.createElement('script');
-      s.src = 'https://www.youtube.com/iframe_api';
-      s.onerror = function () { fail('Videospelaren kunde inte laddas.'); };
-      document.head.appendChild(s);
-    })
-    .catch(function () { fail('Kunde inte läsa data.'); });
+      if (!clip || !/^[\w-]{11}$/.test(clip.youtube_id)) { fail('Sidan hittades inte.'); return; }
 
-  window.onYouTubeIframeAPIReady = function () {
-    var start = Number(clip.start_time) || 0;
-    var end = Number(clip.end_time) || 0;
-    var reached = false;
-    player = new YT.Player('player', {
-      videoId: clip.youtube_id,
-      playerVars: {
+      var p = new URLSearchParams({
         autoplay: 1, controls: 0, disablekb: 1, fs: 0, modestbranding: 1, rel: 0,
         iv_load_policy: 3, playsinline: 1, cc_load_policy: 0,
-        start: start, end: end > start ? end : undefined
-      },
-      events: {
-        onReady: function (e) {
-          e.target.playVideo();
-          // Om webbläsaren blockerar autoplay: visa en enkel play-knapp
-          setTimeout(function () {
-            if (e.target.getPlayerState() !== YT.PlayerState.PLAYING) {
-              playBtn.style.display = 'block';
-              cover.style.display = 'flex';
-            }
-          }, 1500);
-        },
-        onStateChange: function (e) {
-          if (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.BUFFERING) {
-            cover.style.display = 'none';
-            if (!timer) timer = setInterval(check, 250);
-          } else if (e.data === YT.PlayerState.ENDED) {
-            finish();
-          }
-        },
-        onError: function () {
-          fail('Videon kan inte spelas upp här.');
-        }
-      }
-    });
+        start: Math.max(0, parseInt(clip.start_time, 10) || 0)
+      });
+      var end = parseInt(clip.end_time, 10);
+      if (end > 0) p.set('end', end);
+      if (MUTE) p.set('mute', 1);
 
-    function check() {
-      var t = player.getCurrentTime();
-      if (t >= start - 1) reached = true;
-      if (reached && end > start && t >= end - 0.1) finish();
-    }
-  };
-
-  function finish() {
-    if (timer) { clearInterval(timer); timer = null; }
-    try { player.pauseVideo(); } catch (e) {}
-    cover.style.display = 'flex';
-    playBtn.style.display = 'none';
-  }
-
-  playBtn.addEventListener('click', function () {
-    playBtn.style.display = 'none';
-    player.seekTo(Number(clip.start_time) || 0, true);
-    player.playVideo();
-  });
+      var f = document.createElement('iframe');
+      f.src = 'https://www.youtube-nocookie.com/embed/' + clip.youtube_id + '?' + p;
+      f.title = 'Video';
+      f.allow = 'autoplay; encrypted-media; picture-in-picture';
+      f.referrerPolicy = 'strict-origin-when-cross-origin';
+      f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+      wrap.insertBefore(f, msg);
+    })
+    .catch(function () { fail('Kunde inte läsa data.'); });
 })();
 </script>
 </body>
